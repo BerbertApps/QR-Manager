@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Crie QR Codes dinâmicos, troque o destino quando quiser e acompanhe os acessos.">
+  <title>QR Manager · QR Code dinâmico</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap nav">
+      <a class="brand" href="#inicio">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round">
+            <rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/>
+            <rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M14 14h3v3h-3zM20 14v3M14 20h3M20 20h1"/>
+          </svg>
+        </span>
+        <span>QR Manager</span>
+      </a>
+      <nav class="nav-links" aria-label="Navegação principal">
+        <a href="#criar">Criar</a>
+        <a href="#gerenciar">Meus QR Codes</a>
+        <a href="#estatisticas">Estatísticas</a>
+      </nav>
+      <div class="server-pill" id="serverPill" title="Endereço usado nos QR Codes dinâmicos">
+        <span class="dot"></span><span id="serverPillText">Conectando...</span>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero wrap" id="inicio">
+      <div class="hero-copy">
+        <span class="eyebrow">QR CODE DINÂMICO</span>
+        <h1>Crie seu QR Code em segundos.<br><span>Mude o destino quando quiser.</span></h1>
+        <p>Imprima QR Codes para WhatsApp, Instagram, avaliações no Google ou qualquer link — e altere o destino a qualquer momento, sem reimprimir.</p>
+        <div class="hero-actions">
+          <a class="btn primary" href="#criar">Criar QR Code</a>
+          <a class="btn outline" href="#gerenciar">Ver meus QR Codes</a>
+        </div>
+        <div class="hero-features">
+          <div><strong>01</strong><span>Crie</span></div>
+          <div><strong>02</strong><span>Imprima</span></div>
+          <div><strong>03</strong><span>Gerencie</span></div>
+        </div>
+      </div>
+      <div class="hero-art" aria-hidden="true">
+        <div class="hero-card">
+          <div class="hero-card-top"><span class="mini-dot"></span> qr manager / r / 7KD2M9</div>
+          <div class="hero-qr"><img id="heroQr" alt="Exemplo de QR Code"></div>
+          <div class="hero-card-bottom"><span class="pill-small">Ativo</span><span>2.481 leituras</span></div>
+        </div>
+        <div class="hero-float hero-float-a">✓ Destino alterado</div>
+        <div class="hero-float hero-float-b">↗ +132 acessos hoje</div>
+      </div>
+    </section>
+
+    <section class="section wrap" id="criar">
+      <div class="section-head">
+        <span class="step">01</span>
+        <div><h2>Criar QR Code</h2><p>Escolha o destino, personalize a aparência e salve. Você poderá alterar o destino depois.</p></div>
+      </div>
+
+      <div class="create-grid">
+        <form class="card form-card" id="createForm" autocomplete="off"></form>
+
+        <aside class="card preview-card" id="previewCard">
+          <div class="preview-head">
+            <h3>Prévia</h3>
+            <span class="tag" id="previewBadge">Dinâmico</span>
+          </div>
+          <div class="preview-qr"><canvas id="previewCanvas" width="320" height="320" aria-label="Prévia do QR Code"></canvas></div>
+          <p class="preview-caption" id="previewCaption">O endereço do QR Code aparecerá aqui.</p>
+          <div class="preview-url"><span id="previewUrl">—</span></div>
+          <button class="btn outline full" type="button" id="downloadPreview">Baixar PNG</button>
+
+          <div class="created-box" id="createdBox" hidden>
+            <div class="created-title">✓ QR Code criado!</div>
+            <div class="created-url"><span id="createdUrl"></span></div>
+            <div class="created-actions">
+              <button class="btn small primary" type="button" id="copyCreated">Copiar link</button>
+              <button class="btn small outline" type="button" id="printCreated">Imprimir</button>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <section class="section wrap" id="gerenciar">
+      <div class="section-head">
+        <span class="step">02</span>
+        <div><h2>Meus QR Codes</h2><p>Gerencie os destinos, acompanhe as leituras e gere folhas para impressão.</p></div>
+      </div>
+
+      <div class="toolbar card">
+        <input type="search" id="searchInput" placeholder="Buscar por nome, tipo ou destino...">
+        <select id="filterType" aria-label="Filtrar por tipo">
+          <option value="">Todos os tipos</option>
+          <option value="link">Link</option>
+          <option value="whatsapp">WhatsApp</option>
+          <option value="instagram">Instagram</option>
+          <option value="google">Google Review</option>
+          <option value="wifi">Wi-Fi</option>
+          <option value="text">Texto</option>
+          <option value="blank">QR virgem</option>
+        </select>
+        <div class="toolbar-right">
+          <button class="btn small outline" type="button" id="printSelected">Imprimir selecionados</button>
+          <button class="btn small outline" type="button" id="printAll">Folha A4 completa</button>
+          <button class="btn small ghost" type="button" id="exportBtn" title="Baixar backup JSON">Backup</button>
+          <label class="btn small ghost" title="Restaurar backup JSON">Importar<input type="file" id="importFile" accept=".json" hidden></label>
+        </div>
+      </div>
+
+      <div class="card table-card">
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th class="check-col"><input type="checkbox" id="selectAll" aria-label="Selecionar todos"></th>
+                <th>QR Code</th>
+                <th>Tipo</th>
+                <th>Destino</th>
+                <th>Leituras</th>
+                <th>Status</th>
+                <th class="actions-col">Ações</th>
+              </tr>
+            </thead>
+            <tbody id="codesBody"></tbody>
+          </table>
+        </div>
+        <div class="empty-state" id="emptyState" hidden>
+          <div class="empty-icon">▦</div>
+          <h3>Nenhum QR Code ainda</h3>
+          <p>Crie seu primeiro QR Code na seção acima.</p>
+          <a class="btn primary small" href="#criar">Criar agora</a>
+        </div>
+        <div class="table-footer"><span id="tableCount">0 QR Codes</span><span>Selecione QR Codes para imprimir em folha A4</span></div>
+      </div>
+    </section>
+
+    <section class="section wrap" id="estatisticas">
+      <div class="section-head">
+        <span class="step">03</span>
+        <div><h2>Estatísticas</h2><p>Visão geral das leituras dos seus QR Codes.</p></div>
+      </div>
+      <div class="stats-grid">
+        <div class="card stat"><span class="stat-label">QR Codes criados</span><strong id="statCodes">0</strong><span class="stat-foot">Total no painel</span></div>
+        <div class="card stat"><span class="stat-label">Ativos</span><strong id="statActive">0</strong><span class="stat-foot">Prontos para uso</span></div>
+        <div class="card stat"><span class="stat-label">Leituras</span><strong id="statScans">0</strong><span class="stat-foot">Total de acessos</span></div>
+        <div class="card stat"><span class="stat-label">Média por QR</span><strong id="statAvg">0</strong><span class="stat-foot">Leituras / QR Code</span></div>
+      </div>
+      <div class="card chart-card">
+        <div class="chart-head"><h3>Leituras nos últimos 7 dias</h3><span class="tag">Atualizado ao recarregar</span></div>
+        <div class="chart" id="chart"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap footer-inner"><span>QR Manager · QR Codes dinâmicos</span><span>Feito para imprimir uma vez e mudar o destino quando quiser.</span></div>
+  </footer>
+
+  <div class="modal" id="editModal" hidden>
+    <div class="modal-backdrop" data-close-modal></div>
+    <div class="modal-inner">
+      <div class="modal-head"><h3>Editar QR Code</h3><button class="icon-btn" type="button" data-close-modal aria-label="Fechar">✕</button></div>
+      <form id="editForm" autocomplete="off"></form>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="qrcode.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

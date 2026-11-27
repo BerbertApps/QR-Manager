@@ -1,0 +1,830 @@
+/* QR Manager - interface */
+'use strict';
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+
+const TYPES = {
+  link: { label: 'Link', icon: '🔗', dynamic: true },
+  whatsapp: { label: 'WhatsApp', icon: '💬', dynamic: true },
+  instagram: { label: 'Instagram', icon: '📷', dynamic: true },
+  google: { label: 'Google Review', icon: '⭐', dynamic: true },
+  wifi: { label: 'Wi-Fi', icon: '📶', dynamic: false },
+  text: { label: 'Texto', icon: '📝', dynamic: false },
+  blank: { label: 'QR virgem', icon: '⚪', dynamic: true }
+};
+
+const state = { baseUrl: '', codes: [], editId: null, createdId: null };
+const imageCache = new Map();
+const thumbCache = new Map();
+
+// ------------------------------------------------------------ utilitários -
+
+function escapeHtml(value) {
+  return String(value == null ? '' : value).replace(/[&<>"']/g, ch => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  })[ch]);
+}
+
+function digits(value) { return String(value || '').replace(/\D/g, ''); }
+
+function escapeWifi(value) {
+  return String(value || '').replace(/([\\;,:"])/g, '\\$1');
+}
+
+function toast(message, error = false) {
+  const el = $('#toast');
+  el.textContent = message;
+  el.classList.toggle('error', error);
+  el.classList.add('show');
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => el.classList.remove('show'), 3200);
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast('Copiado para a área de transferência!');
+  } catch (err) {
+    const input = document.createElement('textarea');
+    input.value = text;
+    document.body.appendChild(input);
+    input.select();
+    document.execCommand('copy');
+    input.remove();
+    toast('Copiado para a área de transferência!');
+  }
+}
+
+async function api(path, options = {}) {
+  const response = await fetch(path, {
+    ...options,
+    headers: options.body ? { 'Content-Type': 'application/json', ...(options.headers || {}) } : options.headers
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(body.error || `Erro HTTP ${response.status}`);
+  return body;
+}
+
+function loadImage(src) {
+  if (imageCache.has(src)) return imageCache.get(src);
+  const promise = new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = reject;
+    img.src = src;
+  });
+  imageCache.set(src, promise);
+  return promise;
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+// ---------------------------------------------------------- QR drawing ---
+
+async function drawQr(canvas, text, style = {}) {
+  const ec = ['L', 'M', 'Q', 'H'].includes(style.ec) ? style.ec : 'H';
+  const size = Number(style.size) || 512;
+  const margin = Math.min(10, Math.max(0, Number(style.margin) || 0));
+  const qr = qrcode(0, ec);
+  qr.addData(String(text || ' '));
+  qr.make();
+
+  const count = qr.getModuleCount();
+  const modules = count + margin * 2;
+  const cell = Math.max(1, Math.floor(size / modules));
+  const pixels = cell * modules;
+  canvas.width = pixels;
+  canvas.height = pixels;
+
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = style.bg || '#ffffff';
+  ctx.fillRect(0, 0, pixels, pixels);
+  ctx.fillStyle = style.fg || '#0f172a';
+  for (let row = 0; row < count; row++) {
+    for (let col = 0; col < count; col++) {
+      if (qr.isDark(row, col)) {
+        ctx.fillRect((col + margin) * cell, (row + margin) * cell, cell, cell);
+      }
+    }
+  }
+
+  if (style.logo) {
+    try {
+      const img = await loadImage(style.logo);
+      const box = Math.floor(pixels * 0.22);
+      const pad = Math.round(box * 0.1);
+      const x = Math.round((pixels - box) / 2);
+      ctx.fillStyle = style.bg || '#ffffff';
+      roundRect(ctx, x - pad, x - pad, box + pad * 2, box + pad * 2, pad);
+      ctx.fill();
+      ctx.drawImage(img, x, x, box, box);
+    } catch (err) {
+      /* logo inválida: mantém o QR sem ela */
+    }
+  }
+  return canvas;
+}
+
+function makeQrDataUrl(text, style) {
+  const key = `${text}|${style.fg}|${style.bg}|${style.margin}|${style.ec}|${style.logo || ''}`;
+  if (thumbCache.has(key)) return thumbCache.get(key);
+  const canvas = document.createElement('canvas');
+  const promise = drawQr(canvas, text, { ...style, size: 200 }).then(c => c.toDataURL('image/png'));
+  thumbCache.set(key, promise);
+  if (thumbCache.size > 120) thumbCache.delete(thumbCache.keys().next().value);
+  return promise;
+}
+
+// --------------------------------------------------------------- forms ---
+
+function formMarkup(prefix) {
+  const id = name => `${prefix}-${name}`;
+  const typeChips = Object.entries(TYPES).map(([key, info]) => `
+    <button type="button" class="type-chip" data-type="${key}">
+      <span class="chip-icon">${info.icon}</span><span>${info.label}</span>
+    </button>`).join('');
+
+  return `
+    <div class="field">
+      <label for="${id('name')}">Nome do QR Code <span style="color:#94a3b8;font-weight:400">(opcional)</span></label>
+      <input type="text" name="name" id="${id('name')}" maxlength="80" placeholder="Ex.: Cardápio da loja">
+    </div>
+
+    <div class="field">
+      <span class="field-title">Tipo de QR Code</span>
+      <div class="type-grid">${typeChips}</div>
+      <input type="hidden" name="type" value="link">
+    </div>
+
+    <div class="type-group" data-group="link">
+      <div class="field">
+        <label for="${id('link')}">URL de destino</label>
+        <input type="url" name="linkUrl" id="${id('link')}" placeholder="https://seusite.com.br/pagina">
+        <div class="hint">Você poderá trocar esse link depois sem trocar o QR Code impresso.</div>
+      </div>
+    </div>
+
+    <div class="type-group" data-group="whatsapp" hidden>
+      <div class="row-2">
+        <div class="field">
+          <label for="${id('wa')}">Telefone com DDD</label>
+          <input type="tel" name="waPhone" id="${id('wa')}" placeholder="11999999999">
+        </div>
+        <div class="field">
+          <label for="${id('waMessage')}">Mensagem (opcional)</label>
+          <input type="text" name="waMessage" id="${id('waMessage')}" placeholder="Olá! Preciso de ajuda.">
+        </div>
+      </div>
+    </div>
+
+    <div class="type-group" data-group="instagram" hidden>
+      <div class="field">
+        <label for="${id('insta')}">Perfil do Instagram</label>
+        <input type="text" name="instaUser" id="${id('insta')}" placeholder="@seuperfil">
+      </div>
+    </div>
+
+    <div class="type-group" data-group="google" hidden>
+      <div class="row-2">
+        <div class="field">
+          <label for="${id('gname')}">Nome do local</label>
+          <input type="text" name="googleName" id="${id('gname')}" placeholder="Minha Loja">
+        </div>
+        <div class="field">
+          <label for="${id('gplace')}">Place ID (opcional)</label>
+          <input type="text" name="googlePlace" id="${id('gplace')}" placeholder="ChIJ...">
+        </div>
+      </div>
+      <div class="hint">Com o Place ID, o QR abre direto na página de avaliação do Google. Sem ele, abre uma busca no Google.</div>
+    </div>
+
+    <div class="type-group" data-group="wifi" hidden>
+      <div class="row-2">
+        <div class="field">
+          <label for="${id('ssid')}">Nome da rede (SSID)</label>
+          <input type="text" name="wifiSsid" id="${id('ssid')}" placeholder="MinhaRede">
+        </div>
+        <div class="field">
+          <label for="${id('pass')}">Senha</label>
+          <input type="text" name="wifiPass" id="${id('pass')}" placeholder="senha123">
+        </div>
+      </div>
+      <div class="row-2">
+        <div class="field">
+          <label for="${id('enc')}">Segurança</label>
+          <select name="wifiEnc" id="${id('enc')}">
+            <option value="WPA">WPA / WPA2</option>
+            <option value="WEP">WEP</option>
+            <option value="nopass">Sem senha</option>
+          </select>
+        </div>
+        <div class="field">
+          <label class="inline-check" for="${id('hidden')}" style="margin-top:38px">
+            <input type="checkbox" name="wifiHidden" id="${id('hidden')}"> Rede oculta
+          </label>
+        </div>
+      </div>
+      <div class="info-box">QR Codes de Wi-Fi e texto são <strong>estáticos</strong>: o conteúdo fica gravado no desenho, pois o celular lê diretamente o QR.</div>
+    </div>
+
+    <div class="type-group" data-group="text" hidden>
+      <div class="field">
+        <label for="${id('text')}">Texto</label>
+        <textarea name="textContent" id="${id('text')}" placeholder="Digite o texto que aparecerá ao escanear"></textarea>
+      </div>
+      <div class="info-box">Este é um QR Code <strong>estático</strong>: o texto fica gravado no desenho.</div>
+    </div>
+
+    <div class="type-group" data-group="blank" hidden>
+      <div class="info-box">Crie um <strong>QR Code virgem</strong>: imprima agora e defina o destino depois no painel. Ao escanear antes da ativação, aparece uma mensagem informando que o destino ainda será definido.</div>
+    </div>
+
+    <details class="style-panel">
+      <summary>Personalização visual</summary>
+      <div class="style-body">
+        <div class="color-row">
+          <label for="${id('fg')}">Cor principal</label>
+          <input type="color" name="fgPick" value="#0f172a">
+          <input type="text" name="fg" id="${id('fg')}" value="#0f172a" maxlength="7">
+          <label for="${id('bg')}" style="margin-left:auto">Fundo</label>
+          <input type="color" name="bgPick" value="#ffffff">
+          <input type="text" name="bg" id="${id('bg')}" value="#ffffff" maxlength="7">
+        </div>
+        <div class="row-2">
+          <div class="field">
+            <label for="${id('size')}">Tamanho do PNG</label>
+            <select name="size" id="${id('size')}">
+              <option value="256">256 × 256 px</option>
+              <option value="512" selected>512 × 512 px</option>
+              <option value="1024">1024 × 1024 px</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="${id('ec')}">Correção de erro</label>
+            <select name="ec" id="${id('ec')}">
+              <option value="L">Baixa</option><option value="M">Média</option>
+              <option value="Q">Alta</option><option value="H" selected>Máxima</option>
+            </select>
+          </div>
+        </div>
+        <div class="field">
+          <label for="${id('margin')}">Borda (módulos): <span data-margin-value>0</span></label>
+          <input type="range" name="margin" id="${id('margin')}" min="0" max="6" value="0">
+          <div class="hint">Aumente a borda se for colar uma logo no centro.</div>
+        </div>
+        <div class="field">
+          <span class="field-title">Logo no centro (opcional)</span>
+          <div class="logo-row">
+            <div class="logo-thumb" data-logo-thumb>▢</div>
+            <label class="btn small outline">Escolher imagem<input type="file" name="logoFile" accept="image/png,image/jpeg,image/webp"></label>
+            <button type="button" class="btn small ghost" data-remove-logo>Remover</button>
+            <input type="hidden" name="logoData" value="">
+          </div>
+        </div>
+      </div>
+    </details>
+
+    <div class="form-actions">
+      <button class="btn primary" type="submit">${prefix === 'edit' ? 'Salvar alterações' : 'Criar QR Code dinâmico'}</button>
+      ${prefix === 'edit' ? '<button class="btn outline" type="button" data-close-modal>Cancelar</button>' : ''}
+      <div class="form-error" data-error></div>
+    </div>
+  `;
+}
+
+function syncType(form) {
+  const type = $('input[name="type"]', form).value;
+  $$('.type-chip', form).forEach(chip => chip.classList.toggle('active', chip.dataset.type === type));
+  $$('.type-group', form).forEach(group => { group.hidden = group.dataset.group !== type; });
+}
+
+function fillForm(form, code = {}) {
+  const set = (name, value) => {
+    const el = $(`[name="${name}"]`, form);
+    if (!el) return;
+    if (el.type === 'checkbox') el.checked = Boolean(value);
+    else el.value = value == null ? '' : value;
+  };
+  const type = code.type || 'link';
+  set('type', type);
+  set('name', code.name || '');
+  set('linkUrl', type === 'link' ? (code.target || '') : '');
+  set('waPhone', '');
+  set('waMessage', '');
+  set('instaUser', '');
+  set('googleName', '');
+  set('googlePlace', '');
+  set('wifiSsid', '');
+  set('wifiPass', '');
+  set('wifiEnc', 'WPA');
+  set('wifiHidden', false);
+  set('textContent', type === 'text' ? (code.content || '') : '');
+
+  if (type === 'whatsapp') {
+    const match = /^https:\/\/wa\.me\/(\d+)(?:\?text=(.*))?$/.exec(code.target || '');
+    if (match) {
+      set('waPhone', match[1]);
+      set('waMessage', match[2] ? decodeURIComponent(match[2].replace(/\+/g, ' ')) : '');
+    }
+  }
+  if (type === 'instagram') {
+    const match = /instagram\.com\/([^/?#]+)/.exec(code.target || '');
+    if (match) set('instaUser', decodeURIComponent(match[1]));
+  }
+  if (type === 'google') {
+    const place = /[?&]placeid=([^&]+)/.exec(code.target || '');
+    if (place) {
+      set('googlePlace', decodeURIComponent(place[1]));
+      set('googleName', code.name || '');
+    } else {
+      const q = /[?&]q=([^&]+)/.exec(code.target || '');
+      if (q) set('googleName', decodeURIComponent(q[1]).replace(/^avaliar\s+/i, '').replace(/\s+no Google.*$/i, ''));
+    }
+  }
+  if (type === 'wifi') {
+    const raw = code.content || '';
+    const field = letter => {
+      const m = new RegExp(`(?:^|;)${letter}:((?:\\\\.|[^;])*)`).exec(raw);
+      return m ? m[1].replace(/\\([\\;,:"])/g, '$1') : '';
+    };
+    set('wifiSsid', field('S'));
+    set('wifiPass', field('P'));
+    set('wifiEnc', field('T') || 'WPA');
+    set('wifiHidden', field('H') === 'true');
+  }
+
+  const style = code.style || {};
+  set('fg', style.fg || '#0f172a');
+  set('fgPick', style.fg || '#0f172a');
+  set('bg', style.bg || '#ffffff');
+  set('bgPick', style.bg || '#ffffff');
+  set('size', style.size || 512);
+  set('ec', style.ec || 'H');
+  set('margin', style.margin == null ? 0 : style.margin);
+  set('logoData', style.logo || '');
+  updateLogoThumb(form);
+  syncType(form);
+}
+
+function updateLogoThumb(form) {
+  const thumb = $('[data-logo-thumb]', form);
+  const data = $('[name="logoData"]', form).value;
+  if (!thumb) return;
+  thumb.innerHTML = data ? `<img src="${escapeHtml(data)}" alt="Logo">` : '▢';
+}
+
+function mountForm(form, initial = {}, onChange = null) {
+  form.innerHTML = formMarkup(form.id === 'editForm' ? 'edit' : 'create');
+  fillForm(form, initial);
+  $('[data-margin-value]', form).textContent = $('[name="margin"]', form).value;
+
+  form.addEventListener('click', event => {
+    const chip = event.target.closest('.type-chip');
+    if (chip) {
+      $('input[name="type"]', form).value = chip.dataset.type;
+      syncType(form);
+      onChange?.();
+    }
+    if (event.target.closest('[data-remove-logo]')) {
+      $('[name="logoData"]', form).value = '';
+      $('[name="logoFile"]', form).value = '';
+      updateLogoThumb(form);
+      onChange?.();
+    }
+  });
+
+  form.addEventListener('input', event => {
+    const name = event.target.name;
+    if (name === 'fgPick') $('[name="fg"]', form).value = event.target.value;
+    if (name === 'fg') $('[name="fgPick"]', form).value = /^#[0-9a-f]{6}$/i.test(event.target.value) ? event.target.value : '#000000';
+    if (name === 'bgPick') $('[name="bg"]', form).value = event.target.value;
+    if (name === 'bg') $('[name="bgPick"]', form).value = /^#[0-9a-f]{6}$/i.test(event.target.value) ? event.target.value : '#ffffff';
+    if (name === 'margin') $('[data-margin-value]', form).textContent = event.target.value;
+    onChange?.();
+  });
+  form.addEventListener('change', event => { onChange?.(); });
+
+  form.addEventListener('change', event => {
+    if (event.target.name !== 'logoFile') return;
+    const file = event.target.files?.[0];
+    if (!file) return;
+    if (file.size > 250000) { toast('A logo deve ter até 250 KB.', true); event.target.value = ''; return; }
+    const reader = new FileReader();
+    reader.onload = () => {
+      $('[name="logoData"]', form).value = reader.result;
+      updateLogoThumb(form);
+      onChange?.();
+    };
+    reader.readAsDataURL(file);
+  });
+
+  onChange?.();
+}
+
+function readForm(form) {
+  const val = name => $(`[name="${name}"]`, form)?.value ?? '';
+  const checked = name => !!$(`[name="${name}"]`, form)?.checked;
+  const type = val('type');
+  const name = val('name').trim();
+  let target = '';
+  let content = '';
+  let error = '';
+
+  if (type === 'link') {
+    target = val('linkUrl').trim();
+    if (target && !/^https?:\/\//i.test(target)) target = 'https://' + target;
+    try {
+      const parsed = new URL(target);
+      if (!['http:', 'https:'].includes(parsed.protocol)) throw new Error();
+      target = parsed.toString();
+    } catch (err) {
+      error = 'Informe uma URL válida (ex.: https://seusite.com.br).';
+    }
+  } else if (type === 'whatsapp') {
+    const phone = digits(val('waPhone'));
+    if (phone.length < 8 || phone.length > 15) {
+      error = 'Informe um telefone válido com DDD.';
+    } else {
+      const message = val('waMessage').trim();
+      target = `https://wa.me/${phone}` + (message ? `?text=${encodeURIComponent(message)}` : '');
+    }
+  } else if (type === 'instagram') {
+    const user = val('instaUser').trim().replace(/^@+/, '');
+    if (!user) error = 'Informe o perfil do Instagram.';
+    else target = `https://www.instagram.com/${encodeURIComponent(user)}/`;
+  } else if (type === 'google') {
+    const place = val('googlePlace').trim();
+    const placeName = val('googleName').trim() || name;
+    if (place) target = `https://search.google.com/local/writereview?placeid=${encodeURIComponent(place)}`;
+    else if (placeName) target = `https://www.google.com/search?q=${encodeURIComponent(`avaliar ${placeName} no Google`)}`;
+    else error = 'Informe o nome do local ou o Place ID.';
+  } else if (type === 'wifi') {
+    const ssid = val('wifiSsid').trim();
+    if (!ssid) error = 'Informe o nome da rede Wi-Fi.';
+    else {
+      const enc = val('wifiEnc');
+      const pass = enc === 'nopass' ? '' : val('wifiPass');
+      content = `WIFI:T:${enc};S:${escapeWifi(ssid)};P:${escapeWifi(pass)};H:${checked('wifiHidden') ? 'true' : 'false'};;`;
+    }
+  } else if (type === 'text') {
+    content = val('textContent').trim();
+    if (!content) error = 'Digite o texto do QR Code.';
+  }
+
+  const color = (field, fallback) => /^#[0-9a-f]{6}$/i.test(val(field)) ? val(field) : fallback;
+  const style = {
+    fg: color('fg', '#0f172a'),
+    bg: color('bg', '#ffffff'),
+    size: [256, 512, 1024].includes(Number(val('size'))) ? Number(val('size')) : 512,
+    margin: Math.min(6, Math.max(0, Number(val('margin')) || 0)),
+    ec: ['L', 'M', 'Q', 'H'].includes(val('ec')) ? val('ec') : 'H',
+    logo: val('logoData')
+  };
+
+  return {
+    ok: !error,
+    error,
+    payload: { name: name || `QR Code ${type}`, type, target, content, style }
+  };
+}
+
+// -------------------------------------------------------------- preview --
+
+async function updatePreview() {
+  const { payload } = readForm($('#createForm'));
+  const dynamic = TYPES[payload.type].dynamic;
+  const badge = $('#previewBadge');
+  badge.textContent = dynamic ? 'Dinâmico' : 'Estático';
+  badge.classList.toggle('static', !dynamic);
+
+  const qrText = dynamic
+    ? `${state.baseUrl || location.origin}/r/${state.createdId || 'SEUCODIGO'}`
+    : (payload.content || 'Digite o conteúdo');
+
+  $('#previewUrl').textContent = dynamic
+    ? (payload.target || 'Destino ainda não definido — você poderá definir depois')
+    : (payload.content || '—');
+  $('#previewCaption').textContent = dynamic
+    ? 'QR dinâmico: o destino pode ser alterado no painel.'
+    : 'QR estático: o conteúdo fica gravado no desenho.';
+
+  await drawQr($('#previewCanvas'), qrText, payload.style);
+}
+
+$('#downloadPreview')?.addEventListener('click', () => {
+  const link = document.createElement('a');
+  link.download = 'qrcode-previa.png';
+  link.href = $('#previewCanvas').toDataURL('image/png');
+  link.click();
+});
+
+// --------------------------------------------------------------- carrega --
+
+async function loadAll() {
+  try {
+    const [config, list, stats] = await Promise.all([
+      api('/api/config'), api('/api/codes'), api('/api/stats')
+    ]);
+    state.baseUrl = config.baseUrl;
+    state.codes = list.codes;
+    $('#serverPillText').textContent = config.baseUrl.replace(/^https?:\/\//, '');
+    renderStats(stats);
+    renderTable(list.codes);
+    renderHero();
+    updatePreview();
+  } catch (err) {
+    toast('Não foi possível carregar os dados: ' + err.message, true);
+  }
+}
+
+async function renderHero() {
+  const canvas = document.createElement('canvas');
+  await drawQr(canvas, state.baseUrl || location.origin, { fg: '#312e81', bg: '#ffffff', ec: 'M', margin: 0, size: 400 });
+  $('#heroQr').src = canvas.toDataURL('image/png');
+}
+
+function renderStats(stats) {
+  $('#statCodes').textContent = stats.totalCodes;
+  $('#statActive').textContent = stats.activeCodes;
+  $('#statScans').textContent = stats.totalScans;
+  $('#statAvg').textContent = stats.totalCodes ? (stats.totalScans / stats.totalCodes).toFixed(1) : '0';
+
+  const max = Math.max(1, ...stats.daily.map(d => d.scans));
+  $('#chart').innerHTML = stats.daily.map(d => {
+    const date = new Date(d.day + 'T12:00:00');
+    const label = date.toLocaleDateString('pt-BR', { weekday: 'short' }).replace('.', '');
+    const height = Math.max(2, Math.round(d.scans / max * 150));
+    return `<div class="bar-col">
+      <span class="bar-value">${d.scans}</span>
+      <div class="bar ${d.scans ? '' : 'zero'}" style="height:${height}px"></div>
+      <span class="bar-label">${escapeHtml(label)}</span>
+    </div>`;
+  }).join('');
+}
+
+async function renderTable(codes) {
+  const term = $('#searchInput').value.trim().toLowerCase();
+  const typeFilter = $('#filterType').value;
+  const filtered = codes.filter(code => {
+    if (typeFilter && code.type !== typeFilter) return false;
+    if (!term) return true;
+    return [code.name, code.id, code.type, code.target, code.content]
+      .some(value => String(value || '').toLowerCase().includes(term));
+  });
+
+  $('#emptyState').hidden = filtered.length > 0;
+  $('#tableCount').textContent = `${filtered.length} QR Code${filtered.length === 1 ? '' : 's'}`;
+
+  const rows = await Promise.all(filtered.map(async code => {
+    const info = TYPES[code.type] || TYPES.link;
+    const qrText = info.dynamic ? code.qrUrl : code.effectiveUrl;
+    let thumb = '';
+    try { thumb = await makeQrDataUrl(qrText, code.style); } catch (err) { /* ignora */ }
+    const destination = code.target || code.content;
+    const shortDest = escapeHtml(destination.length > 60 ? destination.slice(0, 60) + '…' : destination);
+    const destHtml = !destination
+      ? '<span class="dest-empty">Aguardando destino</span>'
+      : info.dynamic
+        ? `<a href="${escapeHtml(destination)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(destination)}">${shortDest}</a>`
+        : `<span title="${escapeHtml(destination)}">${shortDest}</span>`;
+    return `<tr data-id="${escapeHtml(code.id)}">
+      <td class="check-col"><input type="checkbox" class="row-check" value="${escapeHtml(code.id)}" aria-label="Selecionar ${escapeHtml(code.name)}"></td>
+      <td><div class="code-cell">
+        <div class="code-thumb">${thumb ? `<img src="${thumb}" alt="QR">` : ''}</div>
+        <div><div class="code-name">${escapeHtml(code.name)}</div><div class="code-short">${escapeHtml(code.id)}</div></div>
+      </div></td>
+      <td><span class="type-pill ${info.dynamic ? 'dynamic' : ''}">${info.icon} ${info.label}</span></td>
+      <td class="dest-cell">${destHtml}</td>
+      <td><strong>${Number(code.scans) || 0}</strong></td>
+      <td><span class="status ${code.active ? 'on' : 'off'}">${code.active ? 'Ativo' : 'Desativado'}</span></td>
+      <td class="actions-col"><div class="row-actions">
+        <button type="button" data-action="edit" title="Editar" aria-label="Editar">✎</button>
+        <button type="button" data-action="copy" title="Copiar link do QR" aria-label="Copiar link">⧉</button>
+        <button type="button" data-action="download" title="Baixar PNG" aria-label="Baixar PNG">⇩</button>
+        <button type="button" data-action="toggle" title="${code.active ? 'Desativar' : 'Ativar'}" aria-label="Alterar status">${code.active ? '◉' : '○'}</button>
+        <button type="button" class="danger" data-action="delete" title="Excluir" aria-label="Excluir">✕</button>
+      </div></td>
+    </tr>`;
+  }));
+  $('#codesBody').innerHTML = rows.join('');
+}
+
+// ------------------------------------------------------------- criação ---
+
+const createForm = $('#createForm');
+mountForm(createForm, {}, updatePreview);
+
+createForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const result = readForm(createForm);
+  $('[data-error]', createForm).textContent = result.ok ? '' : result.error;
+  if (!result.ok) return;
+
+  const button = $('button[type="submit"]', createForm);
+  button.disabled = true;
+  button.textContent = 'Criando...';
+  try {
+    const { code } = await api('/api/codes', { method: 'POST', body: JSON.stringify(result.payload) });
+    state.createdId = code.id;
+    $('#createdBox').hidden = false;
+    $('#createdUrl').textContent = code.qrUrl || code.effectiveUrl;
+    $('#createdUrl').dataset.url = code.qrUrl || code.effectiveUrl;
+    await updatePreview();
+    await loadAll();
+    toast('QR Code criado com sucesso!');
+    if (window.innerWidth < 980) $('#previewCard').scrollIntoView({ behavior: 'smooth' });
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    button.disabled = false;
+    button.textContent = 'Criar QR Code dinâmico';
+  }
+});
+
+$('#copyCreated')?.addEventListener('click', () => copyText($('#createdUrl').dataset.url || $('#createdUrl').textContent));
+$('#printCreated')?.addEventListener('click', () => printSheet([state.createdId]));
+
+$('#searchInput')?.addEventListener('input', () => renderTable(state.codes));
+$('#filterType')?.addEventListener('change', () => renderTable(state.codes));
+
+// ----------------------------------------------------------- gerenciar ---
+
+const editForm = $('#editForm');
+mountForm(editForm, {});
+
+function openEdit(id) {
+  const code = state.codes.find(c => c.id === id);
+  if (!code) return;
+  state.editId = id;
+  fillForm(editForm, code);
+  editForm.dataset.mode = 'edit';
+  $('[data-error]', editForm).textContent = '';
+  $('#editModal').hidden = false;
+}
+
+function closeEdit() { $('#editModal').hidden = true; state.editId = null; }
+
+editForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const result = readForm(editForm);
+  $('[data-error]', editForm).textContent = result.ok ? '' : result.error;
+  if (!result.ok) return;
+  try {
+    await api(`/api/codes/${encodeURIComponent(state.editId)}`, {
+      method: 'PATCH', body: JSON.stringify(result.payload)
+    });
+    closeEdit();
+    await loadAll();
+    toast('QR Code atualizado!');
+  } catch (err) {
+    toast(err.message, true);
+  }
+});
+
+$$('[data-close-modal]').forEach(el => el.addEventListener('click', closeEdit));
+document.addEventListener('keydown', event => { if (event.key === 'Escape') closeEdit(); });
+
+$('#codesBody').addEventListener('click', async event => {
+  const button = event.target.closest('[data-action]');
+  if (!button) return;
+  const row = button.closest('tr');
+  const id = row.dataset.id;
+  const code = state.codes.find(c => c.id === id);
+  if (!code) return;
+  const info = TYPES[code.type] || TYPES.link;
+
+  try {
+    switch (button.dataset.action) {
+      case 'edit':
+        openEdit(id);
+        break;
+      case 'copy':
+        await copyText(code.qrUrl || code.effectiveUrl);
+        break;
+      case 'download': {
+        const canvas = document.createElement('canvas');
+        await drawQr(canvas, code.qrUrl || code.effectiveUrl, code.style);
+        const link = document.createElement('a');
+        link.download = `qrcode-${code.id}.png`;
+        link.href = canvas.toDataURL('image/png');
+        link.click();
+        break;
+      }
+      case 'toggle':
+        await api(`/api/codes/${encodeURIComponent(id)}`, {
+          method: 'PATCH', body: JSON.stringify({ active: !code.active })
+        });
+        await loadAll();
+        toast(code.active ? 'QR Code desativado.' : 'QR Code ativado.');
+        break;
+      case 'delete':
+        if (!confirm(`Excluir o QR Code "${code.name}" (${code.id})? Essa ação não pode ser desfeita.`)) break;
+        await api(`/api/codes/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        await loadAll();
+        toast('QR Code excluído.');
+        break;
+    }
+  } catch (err) {
+    toast(err.message, true);
+  }
+});
+
+$('#selectAll').addEventListener('change', event => {
+  $$('.row-check').forEach(check => { check.checked = event.target.checked; });
+});
+
+$('#printSelected').addEventListener('click', () => {
+  const ids = $$('.row-check:checked').map(check => check.value);
+  if (!ids.length) return toast('Selecione ao menos um QR Code.', true);
+  printSheet(ids);
+});
+
+$('#printAll').addEventListener('click', () => printSheet(state.codes.map(c => c.id)));
+
+$('#exportBtn').addEventListener('click', async () => {
+  try {
+    const response = await fetch('/api/export');
+    const blob = await response.blob();
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = 'qr-manager-backup.json';
+    link.click();
+    URL.revokeObjectURL(link.href);
+    toast('Backup baixado.');
+  } catch (err) { toast(err.message, true); }
+});
+
+$('#importFile').addEventListener('change', async event => {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  try {
+    const content = await file.text();
+    const result = await api('/api/import', { method: 'POST', body: content });
+    event.target.value = '';
+    state.createdId = null;
+    await loadAll();
+    toast(`${result.total} QR Codes importados.`);
+  } catch (err) {
+    event.target.value = '';
+    toast('Falha ao importar: ' + err.message, true);
+  }
+});
+
+// --------------------------------------------------------------- impressão
+
+async function printSheet(ids) {
+  const selected = state.codes.filter(c => ids.includes(c.id));
+  if (!selected.length) return toast('Nenhum QR Code para imprimir.', true);
+
+  const items = await Promise.all(selected.map(async code => {
+    const info = TYPES[code.type] || TYPES.link;
+    const text = info.dynamic ? code.qrUrl : code.effectiveUrl;
+    let image = '';
+    try { image = await makeQrDataUrl(text, code.style); } catch (err) { /* ignora */ }
+    return `<div class="item">
+      <img src="${image}" alt="QR Code ${escapeHtml(code.name)}">
+      <div class="label">${escapeHtml(code.name)}</div>
+      <div class="short">${escapeHtml(code.id)}</div>
+    </div>`;
+  }));
+
+  const html = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
+<title>Folha A4 · QR Manager</title>
+<style>
+body{margin:0;font-family:system-ui,sans-serif;color:#0f172a}
+.print-toolbar{position:sticky;top:0;background:#fff;padding:14px;border-bottom:1px solid #e2e8f0;display:flex;justify-content:center;gap:12px;align-items:center}
+.print-toolbar button{padding:10px 18px;border:0;border-radius:8px;background:#4f46e5;color:#fff;font:600 14px system-ui;cursor:pointer}
+.print-toolbar span{color:#64748b;font-size:13px}
+.sheet{padding:12mm}
+.sheet h1{font-size:18px;margin:0 0 2mm}.sheet p{color:#64748b;font-size:11px;margin:0 0 8mm}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8mm}
+.item{break-inside:avoid;border:1px dashed #cbd5e1;border-radius:4mm;padding:5mm;text-align:center}
+.item img{display:block;width:42mm;height:42mm;margin:0 auto 3mm;image-rendering:pixelated}
+.item .label{font-size:11px;font-weight:700;word-break:break-word}.item .short{font:10px ui-monospace,monospace;color:#64748b}
+@page{size:A4 portrait;margin:0}
+@media print{.print-toolbar{display:none}}
+</style></head><body>
+<div class="print-toolbar"><span>${selected.length} QR Code(s) · folha A4 pronta para recortar</span><button onclick="window.print()">Imprimir</button></div>
+<div class="sheet"><h1>QR Manager · Folha de QR Codes</h1><p>Recorte cada quadro e use quantas vezes quiser — o destino pode mudar sem reimprimir.</p>
+<div class="grid">${items.join('')}</div></div>
+<script>window.onload=function(){setTimeout(function(){window.print()},800)}<\/script>
+</body></html>`;
+
+  const popup = window.open('', '_blank');
+  if (!popup) return toast('Permita pop-ups para abrir a folha de impressão.', true);
+  popup.document.write(html);
+  popup.document.close();
+}
+
+// ------------------------------------------------------------------ init --
+
+loadAll();
