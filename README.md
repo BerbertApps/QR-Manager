@@ -66,8 +66,10 @@ Em **Settings → Environment Variables**, adicione (Production/Preview/Developm
 | Variável | Valor |
 |---|---|
 | `SUPABASE_URL` | `https://<ref>.supabase.co` |
-| `SUPABASE_SERVICE_ROLE_KEY` | chave `service_role` do projeto (somente no servidor) |
+| `SUPABASE_SERVICE_ROLE_KEY` | chave **`service_role` legada** do projeto (começa com `eyJ...`, somente no servidor) |
 | `QR_BASE_URL` | `https://seu-projeto.vercel.app` (ou seu domínio) |
+
+> Use a chave **service_role legada** (`eyJ...`). As chaves novas `sb_secret_...` e `sb_publishable_...` retornam `401` na REST usada por este projeto.
 
 ### 3. Deploy
 
