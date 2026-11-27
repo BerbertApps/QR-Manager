@@ -3,3 +3,6 @@ data/*.tmp
 node_modules/
 .vercel/
 *.log
+
+.vercel
+.env*
