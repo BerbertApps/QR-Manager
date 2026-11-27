@@ -145,17 +145,57 @@
     <section class="section wrap" id="estatisticas">
       <div class="section-head">
         <span class="step">03</span>
-        <div><h2>Estatísticas</h2><p>Visão geral das leituras dos seus QR Codes.</p></div>
+        <div><h2>Estatísticas</h2><p>Acompanhe leituras, origens, horários e os QR Codes mais acessados.</p></div>
+      </div>
+      <div class="period-bar">
+        <span class="period-label">Período</span>
+        <div class="period-tabs" id="periodTabs">
+          <button type="button" data-period="7" class="active">7 dias</button>
+          <button type="button" data-period="15">15 dias</button>
+          <button type="button" data-period="30">30 dias</button>
+          <button type="button" data-period="90">90 dias</button>
+          <button type="button" data-period="all">Todo período</button>
+        </div>
       </div>
       <div class="stats-grid">
         <div class="card stat"><span class="stat-label">QR Codes criados</span><strong id="statCodes">0</strong><span class="stat-foot">Total no painel</span></div>
-        <div class="card stat"><span class="stat-label">Ativos</span><strong id="statActive">0</strong><span class="stat-foot">Prontos para uso</span></div>
-        <div class="card stat"><span class="stat-label">Leituras</span><strong id="statScans">0</strong><span class="stat-foot">Total de acessos</span></div>
-        <div class="card stat"><span class="stat-label">Média por QR</span><strong id="statAvg">0</strong><span class="stat-foot">Leituras / QR Code</span></div>
+        <div class="card stat"><span class="stat-label">Ativos</span><strong id="statActive">0</strong><span class="stat-foot"><span id="statInactive">0</span> inativos</span></div>
+        <div class="card stat"><span class="stat-label">Leituras no período</span><strong id="statScans">0</strong><span class="stat-foot" id="statScansFoot">de 0 leituras no total</span></div>
+        <div class="card stat"><span class="stat-label">Média</span><strong id="statAvg">0</strong><span class="stat-foot" id="statAvgFoot">por dia no período</span></div>
+        <div class="card stat"><span class="stat-label">Pico de leituras</span><strong id="statPeak">0</strong><span class="stat-foot" id="statPeakFoot">—</span></div>
+        <div class="card stat"><span class="stat-label">Crescimento</span><strong id="statGrowth">—</strong><span class="stat-foot" id="statGrowthFoot">período anterior: 0</span></div>
+        <div class="card stat"><span class="stat-label">QRs com leitura</span><strong id="statWithScans">0</strong><span class="stat-foot">no período selecionado</span></div>
+        <div class="card stat"><span class="stat-label">Período anterior</span><strong id="statPrevious">0</strong><span class="stat-foot">para comparação</span></div>
       </div>
       <div class="card chart-card">
-        <div class="chart-head"><h3>Leituras nos últimos 7 dias</h3><span class="tag">Atualizado ao recarregar</span></div>
+        <div class="chart-head"><h3 id="chartTitle">Leituras nos últimos 7 dias</h3><span class="tag">Atualizado ao recarregar</span></div>
         <div class="chart" id="chart"></div>
+      </div>
+      <div class="insights-grid">
+        <div class="card insight">
+          <div class="insight-head"><h3>QR Codes mais lidos</h3><span class="tag">Período</span></div>
+          <div class="rank-list" id="topCodes"></div>
+        </div>
+        <div class="card insight">
+          <div class="insight-head"><h3>Origens das leituras</h3><span class="tag">Site</span></div>
+          <div class="rank-list" id="sources"></div>
+        </div>
+        <div class="card insight">
+          <div class="insight-head"><h3>Leituras por tipo</h3><span class="tag">Tipo</span></div>
+          <div class="rank-list" id="byType"></div>
+        </div>
+        <div class="card insight">
+          <div class="insight-head"><h3>Horários</h3><span class="tag">0h – 23h</span></div>
+          <div class="mini-chart" id="hourChart"></div>
+        </div>
+        <div class="card insight">
+          <div class="insight-head"><h3>Dias da semana</h3><span class="tag">Semana</span></div>
+          <div class="mini-chart" id="weekdayChart"></div>
+        </div>
+        <div class="card insight wide">
+          <div class="insight-head"><h3>Leituras recentes</h3><span class="tag">Últimas 8</span></div>
+          <div class="recent-list" id="recentScans"></div>
+        </div>
       </div>
     </section>
   </main>

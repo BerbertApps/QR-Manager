@@ -91,9 +91,10 @@ Faça o deploy normalmente a partir do repositório GitHub. O `vercel.json` defi
 ## Recursos
 
 - Criação com prévia em tempo real e personalização (cores, tamanho, borda, correção de erro e logo).
+- Molduras e etiquetas: cinco modelos (sem moldura, cartão, etiqueta, selo e minimal) com cores, borda, cantos, espaçamento, título e rodapé configuráveis. A mesma moldura aparece na prévia, no PNG e na folha A4.
 - Download da imagem em PNG.
 - Painel com busca, filtro, edição, ativação/desativação, exclusão e cópia do link.
-- Estatísticas: total de QRs, ativos, leituras, média e gráfico dos últimos 7 dias.
+- Estatísticas com períodos de 7, 15, 30, 90 dias e todo o período: leituras, média, pico, crescimento vs. período anterior, QRs mais lidos, origens, tipos, horários, dias da semana e leituras recentes.
 - Folha A4 com vários QRs prontos para recortar e imprimir.
 - Backup e restauração em JSON.
 
@@ -103,7 +104,7 @@ Faça o deploy normalmente a partir do repositório GitHub. O `vercel.json` defi
 server.js          Servidor HTTP para uso local (sem dependências)
 lib/store.js       Persistência: Supabase Postgres ou arquivo local
 lib/api.js         Regras da API e do redirecionamento
-api/[...path].js   Função serverless do Vercel
+api/               Funções serverless explícitas (config, stats, codes, r, etc.)
 vercel.json        Configuração do deploy
 public/index.html  Interface
 public/styles.css  Estilos

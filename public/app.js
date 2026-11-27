@@ -15,7 +15,7 @@ const TYPES = {
   blank: { label: 'QR virgem', icon: '⚪', dynamic: true }
 };
 
-const state = { baseUrl: '', codes: [], editId: null, createdId: null };
+const state = { baseUrl: '', codes: [], editId: null, createdId: null, period: '7' };
 const imageCache = new Map();
 const thumbCache = new Map();
 
@@ -203,6 +203,118 @@ function makeQrDataUrl(text, style) {
   if (thumbCache.has(key)) return thumbCache.get(key);
   const canvas = document.createElement('canvas');
   const promise = drawQr(canvas, text, { ...style, size: 200 }).then(c => c.toDataURL('image/png'));
+  thumbCache.set(key, promise);
+  if (thumbCache.size > 120) thumbCache.delete(thumbCache.keys().next().value);
+  return promise;
+}
+
+// ------------------------------------------------------------- molduras --
+
+function limitNumber(value, max, fallback = 0) {
+  const number = Number(value);
+  return Number.isFinite(number) ? Math.min(max, Math.max(0, number)) : fallback;
+}
+
+function fitText(ctx, text, maxWidth) {
+  const original = String(text || '');
+  if (!original) return '';
+  if (ctx.measureText(original).width <= maxWidth) return original;
+  let value = original;
+  while (value.length > 1 && ctx.measureText(value + '…').width > maxWidth) value = value.slice(0, -1);
+  return value + '…';
+}
+
+async function drawFramed(canvas, text, style = {}, meta = {}) {
+  const frame = style.frame || {};
+  const template = frame.template || 'none';
+  if (template === 'none') return drawQr(canvas, text, style);
+
+  const qrSize = Math.max(128, Number(style.size) || 512);
+  const scale = qrSize / 512;
+  const border = limitNumber(frame.border, 20) * scale;
+  const padding = limitNumber(frame.padding, 48) * scale;
+  const radius = limitNumber(frame.radius, 48) * scale;
+  const accent = frame.color || '#4f46e5';
+  const title = frame.showTitle !== false ? String(frame.title || meta.name || '') : '';
+  const subtitle = frame.showSubtitle !== false ? String(frame.subtitle || meta.id || '') : '';
+  const head = title ? 56 * scale : 12 * scale;
+  const foot = subtitle ? 42 * scale : 12 * scale;
+  const inner = qrSize + padding * 2;
+  const width = Math.ceil(inner + border * 2);
+  const height = Math.ceil(inner + head + foot + border * 2);
+
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+
+  ctx.fillStyle = frame.bg || '#ffffff';
+  roundRect(ctx, 0, 0, width, height, radius);
+  ctx.fill();
+
+  if (template === 'tag' && title) {
+    ctx.save();
+    roundRect(ctx, 0, 0, width, height, radius);
+    ctx.clip();
+    ctx.fillStyle = accent;
+    ctx.fillRect(0, 0, width, head);
+    ctx.restore();
+  }
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  if (title) {
+    if (template === 'badge') {
+      ctx.font = `700 ${Math.round(21 * scale)}px system-ui, sans-serif`;
+      const textWidth = ctx.measureText(fitText(ctx, title, width - border * 2 - 32 * scale)).width;
+      const pillWidth = Math.min(width - border * 2, textWidth + 30 * scale);
+      const pillHeight = 34 * scale;
+      const x = (width - pillWidth) / 2;
+      const y = border + (head - pillHeight) / 2;
+      ctx.fillStyle = accent;
+      roundRect(ctx, x, y, pillWidth, pillHeight, pillHeight / 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `700 ${Math.round(21 * scale)}px system-ui, sans-serif`;
+      ctx.fillText(fitText(ctx, title, pillWidth - 20 * scale), width / 2, y + pillHeight / 2);
+    } else {
+      ctx.fillStyle = template === 'tag' ? '#ffffff' : accent;
+      ctx.font = `700 ${Math.round(24 * scale)}px system-ui, sans-serif`;
+      const y = template === 'tag' ? head / 2 : border + head / 2;
+      ctx.fillText(fitText(ctx, title, width - border * 2 - 16 * scale), width / 2, y);
+    }
+  }
+
+  const qrCanvas = document.createElement('canvas');
+  await drawQr(qrCanvas, text, { ...style, size: qrSize });
+  const x = Math.round(border + padding + (qrSize - qrCanvas.width) / 2);
+  const y = Math.round(border + head + padding + (qrSize - qrCanvas.height) / 2);
+  ctx.drawImage(qrCanvas, x, y);
+
+  if (subtitle) {
+    ctx.fillStyle = template === 'tag' ? '#64748b' : accent;
+    ctx.font = `600 ${Math.round(16 * scale)}px system-ui, sans-serif`;
+    const baseline = height - border - foot / 2;
+    ctx.fillText(fitText(ctx, subtitle, width - border * 2 - 16 * scale), width / 2, baseline);
+  }
+
+  if (border > 0) {
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = border;
+    roundRect(ctx, border / 2, border / 2, width - border, height - border, Math.max(0, radius - border / 2));
+    ctx.stroke();
+  }
+
+  return canvas;
+}
+
+function makeFramedDataUrl(text, style, meta) {
+  const frame = style && style.frame;
+  if (!frame || frame.template === 'none') return makeQrDataUrl(text, style);
+  const key = `frame|${text}|${JSON.stringify(style)}|${meta && meta.name}|${meta && meta.id}`;
+  if (thumbCache.has(key)) return thumbCache.get(key);
+  const canvas = document.createElement('canvas');
+  const promise = drawFramed(canvas, text, { ...style, size: 200 }, meta).then(c => c.toDataURL('image/png'));
   thumbCache.set(key, promise);
   if (thumbCache.size > 120) thumbCache.delete(thumbCache.keys().next().value);
   return promise;
@@ -396,6 +508,64 @@ function formMarkup(prefix) {
       </div>
     </details>
 
+    <details class="style-panel">
+      <summary>Moldura e etiqueta</summary>
+      <div class="style-body">
+        <div class="field">
+          <span class="field-title">Modelo da moldura</span>
+          <div class="frame-grid">
+            <button type="button" class="frame-chip" data-frame="none">Sem moldura</button>
+            <button type="button" class="frame-chip" data-frame="card">Cartão</button>
+            <button type="button" class="frame-chip" data-frame="tag">Etiqueta</button>
+            <button type="button" class="frame-chip" data-frame="badge">Selo</button>
+            <button type="button" class="frame-chip" data-frame="minimal">Minimal</button>
+          </div>
+          <input type="hidden" name="frameTemplate" value="none">
+        </div>
+        <div class="color-row">
+          <label for="${id('frameColorPick')}">Cor da moldura</label>
+          <input type="color" name="frameColorPick" value="#4f46e5">
+          <input type="text" name="frameColor" id="${id('frameColor')}" value="#4f46e5" maxlength="7">
+          <label for="${id('frameBgPick')}" style="margin-left:auto">Fundo</label>
+          <input type="color" name="frameBgPick" value="#ffffff">
+          <input type="text" name="frameBg" id="${id('frameBg')}" value="#ffffff" maxlength="7">
+        </div>
+        <div class="row-3">
+          <div class="field">
+            <label for="${id('frameBorder')}">Borda: <span data-frame-border-value>6</span> px</label>
+            <input type="range" name="frameBorder" id="${id('frameBorder')}" min="0" max="20" value="6">
+          </div>
+          <div class="field">
+            <label for="${id('frameRadius')}">Cantos: <span data-frame-radius-value>24</span> px</label>
+            <input type="range" name="frameRadius" id="${id('frameRadius')}" min="0" max="48" value="24">
+          </div>
+          <div class="field">
+            <label for="${id('framePadding')}">Espaço interno: <span data-frame-padding-value>20</span> px</label>
+            <input type="range" name="framePadding" id="${id('framePadding')}" min="0" max="48" value="20">
+          </div>
+        </div>
+        <div class="row-2">
+          <div class="field">
+            <label for="${id('frameTitle')}">Título da etiqueta</label>
+            <input type="text" name="frameTitle" id="${id('frameTitle')}" placeholder="Usa o nome do QR Code">
+          </div>
+          <div class="field">
+            <label for="${id('frameSubtitle')}">Rodapé da etiqueta</label>
+            <input type="text" name="frameSubtitle" id="${id('frameSubtitle')}" placeholder="Usa o código do QR">
+          </div>
+        </div>
+        <div class="row-2">
+          <label class="inline-check" for="${id('frameShowTitle')}">
+            <input type="checkbox" name="frameShowTitle" id="${id('frameShowTitle')}" checked> Exibir título
+          </label>
+          <label class="inline-check" for="${id('frameShowSubtitle')}">
+            <input type="checkbox" name="frameShowSubtitle" id="${id('frameShowSubtitle')}" checked> Exibir código no rodapé
+          </label>
+        </div>
+        <div class="hint">A moldura aparece na prévia, no PNG baixado e na folha de impressão.</div>
+      </div>
+    </details>
+
     <div class="form-actions">
       <button class="btn primary" type="submit">${prefix === 'edit' ? 'Salvar alterações' : 'Criar QR Code dinâmico'}</button>
       ${prefix === 'edit' ? '<button class="btn outline" type="button" data-close-modal>Cancelar</button>' : ''}
@@ -408,6 +578,11 @@ function syncType(form) {
   const type = $('input[name="type"]', form).value;
   $$('.type-chip', form).forEach(chip => chip.classList.toggle('active', chip.dataset.type === type));
   $$('.type-group', form).forEach(group => { group.hidden = group.dataset.group !== type; });
+}
+
+function syncFrame(form) {
+  const template = $('[name="frameTemplate"]', form).value;
+  $$('.frame-chip', form).forEach(chip => chip.classList.toggle('active', chip.dataset.frame === template));
 }
 
 function fillForm(form, code = {}) {
@@ -488,6 +663,19 @@ function fillForm(form, code = {}) {
     set('pixTxid', extra['05'] || '');
   }
 
+  set('frameTemplate', 'none');
+  set('frameColor', '#4f46e5');
+  set('frameColorPick', '#4f46e5');
+  set('frameBg', '#ffffff');
+  set('frameBgPick', '#ffffff');
+  set('frameBorder', 6);
+  set('frameRadius', 24);
+  set('framePadding', 20);
+  set('frameTitle', '');
+  set('frameSubtitle', '');
+  set('frameShowTitle', true);
+  set('frameShowSubtitle', true);
+
   const style = code.style || {};
   set('fg', style.fg || '#0f172a');
   set('fgPick', style.fg || '#0f172a');
@@ -497,8 +685,25 @@ function fillForm(form, code = {}) {
   set('ec', style.ec || 'H');
   set('margin', style.margin == null ? 0 : style.margin);
   set('logoData', style.logo || '');
+  const frame = style.frame || {};
+  set('frameTemplate', frame.template || 'none');
+  set('frameColor', frame.color || '#4f46e5');
+  set('frameColorPick', /^#[0-9a-f]{6}$/i.test(frame.color || '') ? frame.color : '#4f46e5');
+  set('frameBg', frame.bg || '#ffffff');
+  set('frameBgPick', /^#[0-9a-f]{6}$/i.test(frame.bg || '') ? frame.bg : '#ffffff');
+  set('frameBorder', frame.border == null ? 6 : frame.border);
+  set('frameRadius', frame.radius == null ? 24 : frame.radius);
+  set('framePadding', frame.padding == null ? 20 : frame.padding);
+  set('frameTitle', frame.title || '');
+  set('frameSubtitle', frame.subtitle || '');
+  set('frameShowTitle', frame.showTitle !== false);
+  set('frameShowSubtitle', frame.showSubtitle !== false);
+  $('[data-frame-border-value]', form).textContent = $('[name="frameBorder"]', form).value;
+  $('[data-frame-radius-value]', form).textContent = $('[name="frameRadius"]', form).value;
+  $('[data-frame-padding-value]', form).textContent = $('[name="framePadding"]', form).value;
   updateLogoThumb(form);
   syncType(form);
+  syncFrame(form);
 }
 
 function updateLogoThumb(form) {
@@ -512,6 +717,7 @@ function mountForm(form, initial = {}, onChange = null) {
   form.innerHTML = formMarkup(form.id === 'editForm' ? 'edit' : 'create');
   fillForm(form, initial);
   $('[data-margin-value]', form).textContent = $('[name="margin"]', form).value;
+  syncFrame(form);
 
   form.addEventListener('click', event => {
     const chip = event.target.closest('.type-chip');
@@ -526,6 +732,12 @@ function mountForm(form, initial = {}, onChange = null) {
       updateLogoThumb(form);
       onChange?.();
     }
+    const frameChip = event.target.closest('.frame-chip');
+    if (frameChip) {
+      $('[name="frameTemplate"]', form).value = frameChip.dataset.frame;
+      syncFrame(form);
+      onChange?.();
+    }
   });
 
   form.addEventListener('input', event => {
@@ -535,6 +747,13 @@ function mountForm(form, initial = {}, onChange = null) {
     if (name === 'bgPick') $('[name="bg"]', form).value = event.target.value;
     if (name === 'bg') $('[name="bgPick"]', form).value = /^#[0-9a-f]{6}$/i.test(event.target.value) ? event.target.value : '#ffffff';
     if (name === 'margin') $('[data-margin-value]', form).textContent = event.target.value;
+    if (name === 'frameColorPick') $('[name="frameColor"]', form).value = event.target.value;
+    if (name === 'frameColor') $('[name="frameColorPick"]', form).value = /^#[0-9a-f]{6}$/i.test(event.target.value) ? event.target.value : '#4f46e5';
+    if (name === 'frameBgPick') $('[name="frameBg"]', form).value = event.target.value;
+    if (name === 'frameBg') $('[name="frameBgPick"]', form).value = /^#[0-9a-f]{6}$/i.test(event.target.value) ? event.target.value : '#ffffff';
+    if (name === 'frameBorder') $('[data-frame-border-value]', form).textContent = event.target.value;
+    if (name === 'frameRadius') $('[data-frame-radius-value]', form).textContent = event.target.value;
+    if (name === 'framePadding') $('[data-frame-padding-value]', form).textContent = event.target.value;
     onChange?.();
   });
   form.addEventListener('change', event => { onChange?.(); });
@@ -637,7 +856,19 @@ function readForm(form) {
     size: [256, 512, 1024].includes(Number(val('size'))) ? Number(val('size')) : 512,
     margin: Math.min(6, Math.max(0, Number(val('margin')) || 0)),
     ec: ['L', 'M', 'Q', 'H'].includes(val('ec')) ? val('ec') : 'H',
-    logo: val('logoData')
+    logo: val('logoData'),
+    frame: {
+      template: ['none', 'card', 'tag', 'badge', 'minimal'].includes(val('frameTemplate')) ? val('frameTemplate') : 'none',
+      color: color('frameColor', '#4f46e5'),
+      bg: color('frameBg', '#ffffff'),
+      border: Math.min(20, Math.max(0, Number(val('frameBorder')) || 0)),
+      radius: Math.min(48, Math.max(0, Number(val('frameRadius')) || 0)),
+      padding: Math.min(48, Math.max(0, Number(val('framePadding')) || 0)),
+      title: val('frameTitle').trim(),
+      subtitle: val('frameSubtitle').trim(),
+      showTitle: checked('frameShowTitle'),
+      showSubtitle: checked('frameShowSubtitle')
+    }
   };
 
   return {
@@ -667,7 +898,9 @@ async function updatePreview() {
     ? 'QR dinâmico: o destino pode ser alterado no painel.'
     : 'QR estático: o conteúdo fica gravado no desenho.';
 
-  await drawQr($('#previewCanvas'), qrText, payload.style);
+  await drawFramed($('#previewCanvas'), qrText, payload.style, {
+    name: payload.name, id: state.createdId || 'SEUCODIGO'
+  });
 }
 
 $('#downloadPreview')?.addEventListener('click', () => {
@@ -679,15 +912,19 @@ $('#downloadPreview')?.addEventListener('click', () => {
 
 // --------------------------------------------------------------- carrega --
 
+async function loadStats() {
+  const stats = await api('/api/stats?period=' + encodeURIComponent(state.period));
+  renderStats(stats);
+}
+
 async function loadAll() {
   try {
-    const [config, list, stats] = await Promise.all([
-      api('/api/config'), api('/api/codes'), api('/api/stats')
+    const [config, list] = await Promise.all([
+      api('/api/config'), api('/api/codes'), loadStats()
     ]);
     state.baseUrl = config.baseUrl;
     state.codes = list.codes;
     $('#serverPillText').textContent = config.baseUrl.replace(/^https?:\/\//, '');
-    renderStats(stats);
     renderTable(list.codes);
     renderHero();
     updatePreview();
@@ -696,29 +933,124 @@ async function loadAll() {
   }
 }
 
+$$('#periodTabs button').forEach(button => button.addEventListener('click', async () => {
+  if (state.period === button.dataset.period) return;
+  state.period = button.dataset.period;
+  $$('#periodTabs button').forEach(item => item.classList.toggle('active', item === button));
+  try {
+    await loadStats();
+  } catch (err) {
+    toast('Não foi possível carregar as estatísticas: ' + err.message, true);
+  }
+}));
+
 async function renderHero() {
   const canvas = document.createElement('canvas');
   await drawQr(canvas, state.baseUrl || location.origin, { fg: '#312e81', bg: '#ffffff', ec: 'M', margin: 0, size: 400 });
   $('#heroQr').src = canvas.toDataURL('image/png');
 }
 
+function formatBucket(day, granularity) {
+  if (!day) return '—';
+  const date = new Date(granularity === 'month' ? `${day}-01T12:00:00` : `${day}T12:00:00`);
+  return date.toLocaleDateString('pt-BR', granularity === 'month'
+    ? { month: 'short', year: '2-digit' }
+    : { day: '2-digit', month: '2-digit' });
+}
+
+function miniBars(items, labelFor, max) {
+  return items.map(item => {
+    const height = Math.max(3, Math.round(item.scans / max * 56));
+    return `<div class="mini-col">
+      <div class="mini ${item.scans ? '' : 'zero'}" style="height:${height}px" title="${item.scans} leitura(s)"></div>
+      <span>${escapeHtml(labelFor(item))}</span>
+    </div>`;
+  }).join('');
+}
+
 function renderStats(stats) {
   $('#statCodes').textContent = stats.totalCodes;
   $('#statActive').textContent = stats.activeCodes;
-  $('#statScans').textContent = stats.totalScans;
-  $('#statAvg').textContent = stats.totalCodes ? (stats.totalScans / stats.totalCodes).toFixed(1) : '0';
+  $('#statScans').textContent = stats.periodScans;
+  $('#statScansFoot').textContent = `de ${stats.totalScans} leituras no total`;
+  $('#statAvg').textContent = String(stats.dailyAverage).replace('.', ',');
+  $('#statAvgFoot').textContent = stats.granularity === 'month' ? 'por mês no período' : 'por dia no período';
+  $('#statPeak').textContent = stats.peak ? stats.peak.scans : 0;
+  $('#statPeakFoot').textContent = stats.peak ? formatBucket(stats.peak.day, stats.granularity) : 'Sem leituras no período';
 
-  const max = Math.max(1, ...stats.daily.map(d => d.scans));
-  $('#chart').innerHTML = stats.daily.map(d => {
-    const date = new Date(d.day + 'T12:00:00');
-    const label = date.toLocaleDateString('pt-BR', { weekday: 'short' }).replace('.', '');
-    const height = Math.max(2, Math.round(d.scans / max * 150));
+  const growth = $('#statGrowth');
+  growth.textContent = stats.growth == null ? '—'
+    : `${stats.growth > 0 ? '+' : ''}${String(stats.growth).replace('.', ',')}%`;
+  growth.classList.toggle('up', stats.growth > 0);
+  growth.classList.toggle('down', stats.growth < 0);
+  $('#statGrowthFoot').textContent = `período anterior: ${stats.previousScans}`;
+  $('#statWithScans').textContent = stats.codesWithScans;
+  $('#statInactive').textContent = stats.inactiveCodes;
+  $('#statPrevious').textContent = stats.previousScans;
+
+  const series = stats.series || [];
+  const max = Math.max(1, ...series.map(item => item.scans));
+  const labelEvery = Math.max(1, Math.ceil(series.length / 12));
+  $('#chartTitle').textContent = stats.granularity === 'month'
+    ? 'Leituras por mês · todo o período'
+    : `Leituras nos últimos ${stats.period} dias`;
+  $('#chart').style.gridTemplateColumns = `repeat(${Math.max(1, series.length)}, minmax(22px, 1fr))`;
+  $('#chart').innerHTML = series.map((item, index) => {
+    const height = Math.max(2, Math.round(item.scans / max * 150));
+    const label = index % labelEvery === 0 || index === series.length - 1
+      ? formatBucket(item.day, stats.granularity) : '';
     return `<div class="bar-col">
-      <span class="bar-value">${d.scans}</span>
-      <div class="bar ${d.scans ? '' : 'zero'}" style="height:${height}px"></div>
+      <span class="bar-value">${item.scans || ''}</span>
+      <div class="bar ${item.scans ? '' : 'zero'}" style="height:${height}px"></div>
       <span class="bar-label">${escapeHtml(label)}</span>
     </div>`;
   }).join('');
+
+  const empty = '<p class="muted-empty">Sem leituras neste período.</p>';
+  const topMax = Math.max(1, ...stats.topCodes.map(item => item.scans));
+  $('#topCodes').innerHTML = stats.topCodes.length ? stats.topCodes.map(item => {
+    const icon = (TYPES[item.type] || {}).icon || '🔗';
+    const width = Math.round(item.scans / topMax * 100);
+    return `<div class="rank-row">
+      <div class="rank-info"><span>${icon} ${escapeHtml(item.name)}</span><strong>${item.scans}</strong></div>
+      <div class="rank-track"><div class="rank-bar" style="width:${width}%"></div></div>
+    </div>`;
+  }).join('') : empty;
+
+  const sourceMax = Math.max(1, ...stats.sources.map(item => item.scans));
+  $('#sources').innerHTML = stats.sources.length ? stats.sources.map(item => {
+    const width = Math.round(item.scans / sourceMax * 100);
+    return `<div class="rank-row">
+      <div class="rank-info"><span>${escapeHtml(item.source)}</span><strong>${item.scans}</strong></div>
+      <div class="rank-track"><div class="rank-bar" style="width:${width}%"></div></div>
+    </div>`;
+  }).join('') : empty;
+
+  $('#byType').innerHTML = stats.byType.length ? stats.byType.map(item => {
+    const label = (TYPES[item.type] || {}).label || item.type;
+    const icon = (TYPES[item.type] || {}).icon || '🔗';
+    return `<div class="rank-row static">
+      <div class="rank-info"><span>${icon} ${escapeHtml(label)}</span><strong>${item.scans}</strong></div>
+      <div class="rank-sub">${item.codes} QR Code${item.codes === 1 ? '' : 's'} cadastrado${item.codes === 1 ? '' : 's'}</div>
+    </div>`;
+  }).join('') : empty;
+
+  const hourMax = Math.max(1, ...stats.hours.map(item => item.scans));
+  $('#hourChart').innerHTML = miniBars(stats.hours, item => item.hour % 4 === 0 ? `${item.hour}h` : '', hourMax);
+  const weekdayMax = Math.max(1, ...stats.weekdays.map(item => item.scans));
+  const weekdayNames = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+  $('#weekdayChart').innerHTML = miniBars(stats.weekdays, item => weekdayNames[item.day], weekdayMax);
+
+  $('#recentScans').innerHTML = stats.recent.length ? stats.recent.map(item => {
+    const when = new Date(item.t).toLocaleString('pt-BR', {
+      day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'
+    });
+    return `<div class="recent-row">
+      <strong>${escapeHtml(item.codeName)}</strong>
+      <span>${escapeHtml(when)}</span>
+      <span>${escapeHtml(item.source)} · ${escapeHtml(item.device)} · ${escapeHtml(item.browser)}</span>
+    </div>`;
+  }).join('') : empty;
 }
 
 async function renderTable(codes) {
@@ -738,7 +1070,7 @@ async function renderTable(codes) {
     const info = TYPES[code.type] || TYPES.link;
     const qrText = info.dynamic ? code.qrUrl : code.effectiveUrl;
     let thumb = '';
-    try { thumb = await makeQrDataUrl(qrText, code.style); } catch (err) { /* ignora */ }
+    try { thumb = await makeFramedDataUrl(qrText, code.style, code); } catch (err) { /* ignora */ }
     const destination = code.target || (code.type === 'pix' ? pixLabel(code.content) : code.content);
     const shortDest = escapeHtml(destination.length > 60 ? destination.slice(0, 60) + '…' : destination);
     const destHtml = !destination
@@ -863,7 +1195,7 @@ $('#codesBody').addEventListener('click', async event => {
         break;
       case 'download': {
         const canvas = document.createElement('canvas');
-        await drawQr(canvas, code.qrUrl || code.effectiveUrl, code.style);
+        await drawFramed(canvas, code.qrUrl || code.effectiveUrl, code.style, code);
         const link = document.createElement('a');
         link.download = `qrcode-${code.id}.png`;
         link.href = canvas.toDataURL('image/png');
@@ -940,7 +1272,11 @@ async function printSheet(ids) {
     const info = TYPES[code.type] || TYPES.link;
     const text = info.dynamic ? code.qrUrl : code.effectiveUrl;
     let image = '';
-    try { image = await makeQrDataUrl(text, code.style); } catch (err) { /* ignora */ }
+    try {
+      const canvas = document.createElement('canvas');
+      await drawFramed(canvas, text, { ...code.style, size: 600 }, code);
+      image = canvas.toDataURL('image/png');
+    } catch (err) { /* ignora */ }
     return `<div class="item">
       <img src="${image}" alt="QR Code ${escapeHtml(code.name)}">
       <div class="label">${escapeHtml(code.name)}</div>
@@ -959,7 +1295,7 @@ body{margin:0;font-family:system-ui,sans-serif;color:#0f172a}
 .sheet h1{font-size:18px;margin:0 0 2mm}.sheet p{color:#64748b;font-size:11px;margin:0 0 8mm}
 .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8mm}
 .item{break-inside:avoid;border:1px dashed #cbd5e1;border-radius:4mm;padding:5mm;text-align:center}
-.item img{display:block;width:42mm;height:42mm;margin:0 auto 3mm;image-rendering:pixelated}
+.item img{display:block;width:46mm;height:auto;max-height:60mm;object-fit:contain;margin:0 auto 3mm;image-rendering:pixelated}
 .item .label{font-size:11px;font-weight:700;word-break:break-word}.item .short{font:10px ui-monospace,monospace;color:#64748b}
 @page{size:A4 portrait;margin:0}
 @media print{.print-toolbar{display:none}}
