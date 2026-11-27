@@ -85,6 +85,7 @@ Faça o deploy normalmente a partir do repositório GitHub. O `vercel.json` defi
 |---|---|
 | Link, WhatsApp, Instagram, Google Review | Dinâmicos — o destino pode ser alterado depois |
 | QR virgem | Dinâmico — criado sem destino, ativado depois no painel |
+| Pix | Estático — gera o código EMV (com CRC) a partir da chave, nome, cidade, valor opcional e TXID |
 | Wi-Fi e Texto | Estáticos — o conteúdo vai gravado dentro do QR (não é possível alterar depois) |
 
 ## Recursos

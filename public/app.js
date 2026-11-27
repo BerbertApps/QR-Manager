@@ -10,6 +10,7 @@ const TYPES = {
   instagram: { label: 'Instagram', icon: '📷', dynamic: true },
   google: { label: 'Google Review', icon: '⭐', dynamic: true },
   wifi: { label: 'Wi-Fi', icon: '📶', dynamic: false },
+  pix: { label: 'Pix', icon: '💳', dynamic: false },
   text: { label: 'Texto', icon: '📝', dynamic: false },
   blank: { label: 'QR virgem', icon: '⚪', dynamic: true }
 };
@@ -30,6 +31,69 @@ function digits(value) { return String(value || '').replace(/\D/g, ''); }
 
 function escapeWifi(value) {
   return String(value || '').replace(/([\\;,:"])/g, '\\$1');
+}
+
+// -------------------------------------------------------------- PIX (EMV) --
+
+function pixText(value, max) {
+  return String(value || '')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase().replace(/[^A-Z0-9 ]/g, '')
+    .slice(0, max);
+}
+
+function pixField(id, value) {
+  const text = String(value == null ? '' : value);
+  return `${id}${String(text.length).padStart(2, '0')}${text}`;
+}
+
+function pixCrc16(text) {
+  let crc = 0xFFFF;
+  for (let i = 0; i < text.length; i++) {
+    crc ^= text.charCodeAt(i) << 8;
+    for (let bit = 0; bit < 8; bit++) {
+      crc = (crc & 0x8000) ? ((crc << 1) ^ 0x1021) & 0xFFFF : (crc << 1) & 0xFFFF;
+    }
+  }
+  return crc.toString(16).toUpperCase().padStart(4, '0');
+}
+
+function buildPixPayload({ key, name, city, amount, txid }) {
+  const account = pixField('00', 'br.gov.bcb.pix') + pixField('01', String(key).trim());
+  let payload = pixField('00', '01') +
+    pixField('01', '11') +
+    pixField('26', account) +
+    pixField('52', '0000') +
+    pixField('53', '986');
+  if (amount) payload += pixField('54', amount);
+  payload += pixField('58', 'BR') +
+    pixField('59', pixText(name, 25)) +
+    pixField('60', pixText(city, 15));
+  const id = String(txid || '').trim();
+  if (id) payload += pixField('62', pixField('05', id.slice(0, 25)));
+  payload += '6304';
+  return payload + pixCrc16(payload);
+}
+
+function pixReadFields(raw) {
+  const fields = {};
+  let i = 0;
+  while (i + 4 <= raw.length) {
+    const id = raw.slice(i, i + 2);
+    const length = Number(raw.slice(i + 2, i + 4));
+    if (!Number.isFinite(length) || i + 4 + length > raw.length) break;
+    fields[id] = raw.slice(i + 4, i + 4 + length);
+    i += 4 + length;
+  }
+  return fields;
+}
+
+function pixLabel(content) {
+  const fields = pixReadFields(String(content || ''));
+  const parts = [];
+  if (fields['59']) parts.push(fields['59'].trim());
+  if (fields['54']) parts.push(`R$ ${Number(fields['54']).toFixed(2).replace('.', ',')}`);
+  return parts.length ? `Pix · ${parts.join(' · ')}` : 'Pix';
 }
 
 function toast(message, error = false) {
@@ -247,6 +311,34 @@ function formMarkup(prefix) {
       <div class="info-box">QR Codes de Wi-Fi e texto são <strong>estáticos</strong>: o conteúdo fica gravado no desenho, pois o celular lê diretamente o QR.</div>
     </div>
 
+    <div class="type-group" data-group="pix" hidden>
+      <div class="field">
+        <label for="${id('pixKey')}">Chave Pix</label>
+        <input type="text" name="pixKey" id="${id('pixKey')}" placeholder="CPF, CNPJ, e-mail, telefone ou chave aleatória">
+      </div>
+      <div class="row-2">
+        <div class="field">
+          <label for="${id('pixName')}">Nome do recebedor</label>
+          <input type="text" name="pixName" id="${id('pixName')}" placeholder="NOME DO RECEBEDOR" maxlength="25">
+        </div>
+        <div class="field">
+          <label for="${id('pixCity')}">Cidade</label>
+          <input type="text" name="pixCity" id="${id('pixCity')}" value="RIO DE JANEIRO" maxlength="15">
+        </div>
+      </div>
+      <div class="row-2">
+        <div class="field">
+          <label for="${id('pixAmount')}">Valor (opcional)</label>
+          <input type="text" name="pixAmount" id="${id('pixAmount')}" placeholder="Ex.: 49,90" inputmode="decimal">
+        </div>
+        <div class="field">
+          <label for="${id('pixTxid')}">Identificador / TXID (opcional)</label>
+          <input type="text" name="pixTxid" id="${id('pixTxid')}" placeholder="Ex.: pedido123" maxlength="25">
+        </div>
+      </div>
+      <div class="info-box">Este QR é <strong>estático</strong>: o código Pix fica gravado no desenho. Deixe o valor em branco para cobranças em qualquer valor.</div>
+    </div>
+
     <div class="type-group" data-group="text" hidden>
       <div class="field">
         <label for="${id('text')}">Texto</label>
@@ -340,6 +432,11 @@ function fillForm(form, code = {}) {
   set('wifiPass', '');
   set('wifiEnc', 'WPA');
   set('wifiHidden', false);
+  set('pixKey', '');
+  set('pixName', '');
+  set('pixCity', 'RIO DE JANEIRO');
+  set('pixAmount', '');
+  set('pixTxid', '');
   set('textContent', type === 'text' ? (code.content || '') : '');
 
   if (type === 'whatsapp') {
@@ -378,6 +475,17 @@ function fillForm(form, code = {}) {
     set('wifiPass', field('P'));
     set('wifiEnc', field('T') || 'WPA');
     set('wifiHidden', field('H') === 'true');
+  }
+
+  if (type === 'pix') {
+    const fields = pixReadFields(code.content || '');
+    const account = fields['26'] ? pixReadFields(fields['26']) : {};
+    const extra = fields['62'] ? pixReadFields(fields['62']) : {};
+    set('pixKey', account['01'] || '');
+    set('pixName', fields['59'] || '');
+    set('pixCity', fields['60'] || '');
+    set('pixAmount', fields['54'] || '');
+    set('pixTxid', extra['05'] || '');
   }
 
   const style = code.style || {};
@@ -502,6 +610,21 @@ function readForm(form) {
       const pass = enc === 'nopass' ? '' : val('wifiPass');
       content = `WIFI:T:${enc};S:${escapeWifi(ssid)};P:${escapeWifi(pass)};H:${checked('wifiHidden') ? 'true' : 'false'};;`;
     }
+  } else if (type === 'pix') {
+    const key = val('pixKey').trim();
+    const receiver = pixText(val('pixName') || name, 25);
+    const city = val('pixCity').trim();
+    const rawAmount = val('pixAmount').trim().replace(/\s/g, '');
+    let amount = '';
+    if (rawAmount) {
+      const value = Number(rawAmount.replace(',', '.'));
+      if (!Number.isFinite(value) || value <= 0) error = 'Informe um valor válido para o Pix.';
+      else amount = value.toFixed(2);
+    }
+    if (!error && !key) error = 'Informe a chave Pix.';
+    if (!error && !receiver) error = 'Informe o nome do recebedor.';
+    if (!error && !city) error = 'Informe a cidade do recebedor.';
+    if (!error) content = buildPixPayload({ key, name: receiver, city, amount, txid: val('pixTxid').trim() });
   } else if (type === 'text') {
     content = val('textContent').trim();
     if (!content) error = 'Digite o texto do QR Code.';
@@ -539,7 +662,7 @@ async function updatePreview() {
 
   $('#previewUrl').textContent = dynamic
     ? (payload.target || 'Destino ainda não definido — você poderá definir depois')
-    : (payload.content || '—');
+    : (payload.type === 'pix' && payload.content ? pixLabel(payload.content) : (payload.content || '—'));
   $('#previewCaption').textContent = dynamic
     ? 'QR dinâmico: o destino pode ser alterado no painel.'
     : 'QR estático: o conteúdo fica gravado no desenho.';
@@ -616,7 +739,7 @@ async function renderTable(codes) {
     const qrText = info.dynamic ? code.qrUrl : code.effectiveUrl;
     let thumb = '';
     try { thumb = await makeQrDataUrl(qrText, code.style); } catch (err) { /* ignora */ }
-    const destination = code.target || code.content;
+    const destination = code.target || (code.type === 'pix' ? pixLabel(code.content) : code.content);
     const shortDest = escapeHtml(destination.length > 60 ? destination.slice(0, 60) + '…' : destination);
     const destHtml = !destination
       ? '<span class="dest-empty">Aguardando destino</span>'
@@ -663,7 +786,8 @@ createForm.addEventListener('submit', async event => {
     const { code } = await api('/api/codes', { method: 'POST', body: JSON.stringify(result.payload) });
     state.createdId = code.id;
     $('#createdBox').hidden = false;
-    $('#createdUrl').textContent = code.qrUrl || code.effectiveUrl;
+    const createdText = code.qrUrl || (code.type === 'pix' ? pixLabel(code.content) : code.effectiveUrl);
+    $('#createdUrl').textContent = createdText;
     $('#createdUrl').dataset.url = code.qrUrl || code.effectiveUrl;
     await updatePreview();
     await loadAll();
