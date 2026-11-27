@@ -183,6 +183,7 @@ input[type="file"] { display: none; }
 
 .type-group[hidden] { display: none; }
 .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.row-3 { display: grid; grid-template-columns: .8fr .8fr 1.4fr; gap: 14px; }
 .inline-check { display: flex; align-items: center; gap: 9px; font-weight: 600; font-size: .86rem; }
 
 .info-box { padding: 14px; border-radius: 10px; background: var(--brand-soft); color: var(--brand-dark); font-size: .84rem; }
@@ -318,7 +319,7 @@ tbody tr:hover { background: #fafcff; }
   .hero-features { gap: 18px; }
   .section-head h2 { font-size: 1.4rem; }
   .form-card, .preview-card { padding: 18px; }
-  .type-grid, .row-2 { grid-template-columns: repeat(2, 1fr); }
+  .type-grid, .row-2, .row-3 { grid-template-columns: repeat(2, 1fr); }
   .stats-grid { grid-template-columns: 1fr 1fr; gap: 10px; }
   .stat { padding: 16px; }
   .stat strong { font-size: 1.6rem; }

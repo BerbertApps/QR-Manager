@@ -174,15 +174,26 @@ function formMarkup(prefix) {
     </div>
 
     <div class="type-group" data-group="whatsapp" hidden>
-      <div class="row-2">
+      <div class="row-3">
         <div class="field">
-          <label for="${id('wa')}">Telefone com DDD</label>
-          <input type="tel" name="waPhone" id="${id('wa')}" placeholder="11999999999">
+          <label for="${id('waCountry')}">País</label>
+          <input type="tel" name="waCountry" id="${id('waCountry')}" value="55" inputmode="numeric" maxlength="3">
+          <div class="hint">Brasil = 55</div>
         </div>
         <div class="field">
-          <label for="${id('waMessage')}">Mensagem (opcional)</label>
-          <input type="text" name="waMessage" id="${id('waMessage')}" placeholder="Olá! Preciso de ajuda.">
+          <label for="${id('waDdd')}">DDD</label>
+          <input type="tel" name="waDdd" id="${id('waDdd')}" value="21" inputmode="numeric" maxlength="3">
+          <div class="hint">Rio de Janeiro = 21</div>
         </div>
+        <div class="field">
+          <label for="${id('wa')}">Telefone</label>
+          <input type="tel" name="waPhone" id="${id('wa')}" placeholder="999999999" inputmode="numeric">
+          <div class="hint">Somente o número, sem país nem DDD</div>
+        </div>
+      </div>
+      <div class="field">
+        <label for="${id('waMessage')}">Mensagem (opcional)</label>
+        <input type="text" name="waMessage" id="${id('waMessage')}" placeholder="Olá! Preciso de ajuda.">
       </div>
     </div>
 
@@ -318,6 +329,8 @@ function fillForm(form, code = {}) {
   set('type', type);
   set('name', code.name || '');
   set('linkUrl', type === 'link' ? (code.target || '') : '');
+  set('waCountry', '55');
+  set('waDdd', '21');
   set('waPhone', '');
   set('waMessage', '');
   set('instaUser', '');
@@ -332,7 +345,12 @@ function fillForm(form, code = {}) {
   if (type === 'whatsapp') {
     const match = /^https:\/\/wa\.me\/(\d+)(?:\?text=(.*))?$/.exec(code.target || '');
     if (match) {
-      set('waPhone', match[1]);
+      let number = match[1];
+      // QRs antigos podem ter sido salvos sem o código do país.
+      if (number.length >= 12 && number.startsWith('55')) number = number.slice(2);
+      set('waCountry', '55');
+      set('waDdd', number.slice(0, 2));
+      set('waPhone', number.slice(2));
       set('waMessage', match[2] ? decodeURIComponent(match[2].replace(/\+/g, ' ')) : '');
     }
   }
@@ -450,12 +468,21 @@ function readForm(form) {
       error = 'Informe uma URL válida (ex.: https://seusite.com.br).';
     }
   } else if (type === 'whatsapp') {
+    const country = digits(val('waCountry')) || '55';
+    const area = digits(val('waDdd'));
     const phone = digits(val('waPhone'));
-    if (phone.length < 8 || phone.length > 15) {
-      error = 'Informe um telefone válido com DDD.';
+    const full = country + area + phone;
+    if (country.length < 1 || country.length > 3) {
+      error = 'Informe o código do país (ex.: 55 para Brasil).';
+    } else if (area.length < 2 || area.length > 3) {
+      error = 'Informe o DDD (ex.: 21 para Rio de Janeiro).';
+    } else if (phone.length < 8 || phone.length > 9) {
+      error = 'Informe o telefone com 8 ou 9 dígitos, sem país nem DDD.';
+    } else if (full.length < 10 || full.length > 15) {
+      error = 'Número internacional inválido.';
     } else {
       const message = val('waMessage').trim();
-      target = `https://wa.me/${phone}` + (message ? `?text=${encodeURIComponent(message)}` : '');
+      target = `https://wa.me/${full}` + (message ? `?text=${encodeURIComponent(message)}` : '');
     }
   } else if (type === 'instagram') {
     const user = val('instaUser').trim().replace(/^@+/, '');
