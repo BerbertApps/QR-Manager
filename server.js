@@ -73,7 +73,7 @@ process.on('SIGTERM', shutdown);
 
 server.listen(PORT, () => {
   console.log(`\n  QR Manager rodando em http://localhost:${PORT}`);
-  console.log(`  Modo de dados: ${store.isRemote ? 'Upstash Redis' : 'arquivo local data/codes.json'}`);
+  console.log(`  Modo de dados: ${store.backend === 'supabase' ? 'Supabase Postgres' : 'arquivo local data/codes.json'}`);
   const configured = process.env.QR_BASE_URL || process.env.PUBLIC_BASE_URL;
   if (configured) console.log(`  URL pública configurada: ${configured}`);
   console.log('  Pressione Ctrl+C para encerrar.\n');

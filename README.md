@@ -13,7 +13,7 @@ npm start
 
 3. Abra **http://localhost:3000** no navegador.
 
-Não há dependências para instalar (`npm install` não é necessário). Sem variáveis de ambiente, os dados ficam em `data/codes.json`; com Upstash configurado, passam a ser salvos no Redis.
+Não há dependências para instalar (`npm install` não é necessário). Sem variáveis de ambiente, os dados ficam em `data/codes.json`; com Supabase configurado, passam a ser salvos no Postgres.
 
 ## Como funciona o dinamismo
 
@@ -34,21 +34,44 @@ Ao escanear, o servidor redireciona para o destino configurado no painel e regis
 >
 > Também é possível usar túneis como Cloudflare Tunnel, ngrok etc.
 
-## Deploy no Vercel (com Upstash Redis)
+## Deploy no Vercel (com Supabase)
 
-O filesystem do Vercel é temporário e somente leitura, então `data/codes.json` não funciona lá. O projeto usa funções serverless (`api/[...path].js`) e salva os QRs no Upstash.
+O filesystem do Vercel é temporário e somente leitura, então `data/codes.json` não funciona lá. O projeto usa funções serverless (`api/[...path].js`) e salva os QRs no Supabase Postgres.
 
-1. Crie um banco Redis gratuito em **https://console.upstash.com/** e copie a URL REST e o token.
-2. No Vercel, em **Settings → Environment Variables**, adicione (Production/Preview/Development):
+### 1. Tabela no Supabase
+
+No projeto Supabase, abra **SQL Editor** e execute:
+
+```sql
+create table if not exists public.qr_codes (
+  id text primary key,
+  name text not null default '',
+  type text not null,
+  target text not null default '',
+  content text not null default '',
+  active boolean not null default true,
+  style jsonb not null default '{}'::jsonb,
+  created_at bigint not null,
+  scans integer not null default 0,
+  history jsonb not null default '[]'::jsonb
+);
+create index if not exists qr_codes_created_at_idx on public.qr_codes (created_at desc);
+alter table public.qr_codes enable row level security;
+```
+
+### 2. Variáveis no Vercel
+
+Em **Settings → Environment Variables**, adicione (Production/Preview/Development):
 
 | Variável | Valor |
 |---|---|
-| `UPSTASH_REDIS_REST_URL` | URL REST do Upstash |
-| `UPSTASH_REDIS_REST_TOKEN` | Token REST do Upstash |
+| `SUPABASE_URL` | `https://<ref>.supabase.co` |
+| `SUPABASE_SERVICE_ROLE_KEY` | chave `service_role` do projeto (somente no servidor) |
 | `QR_BASE_URL` | `https://seu-projeto.vercel.app` (ou seu domínio) |
 
-3. Faça o deploy normalmente a partir do repositório GitHub. O `vercel.json` define `outputDirectory: public` e redireciona `/r/:id` para `/api/r/:id`.
-4. Teste `/api/config`, crie um QR, recarregue a página e abra o link `/r/ID`.
+### 3. Deploy
+
+Faça o deploy normalmente a partir do repositório GitHub. O `vercel.json` define `outputDirectory: public` e redireciona `/r/:id` para `/api/r/:id`. Teste `/api/config`, crie um QR, recarregue a página e abra o link `/r/ID`.
 
 > QRs criados antes do banco não podem ser recuperados: recrie e reimprima-os com a URL final.
 
@@ -73,7 +96,7 @@ O filesystem do Vercel é temporário e somente leitura, então `data/codes.json
 
 ```
 server.js          Servidor HTTP para uso local (sem dependências)
-lib/store.js       Persistência: Upstash Redis ou arquivo local
+lib/store.js       Persistência: Supabase Postgres ou arquivo local
 lib/api.js         Regras da API e do redirecionamento
 api/[...path].js   Função serverless do Vercel
 vercel.json        Configuração do deploy
@@ -91,5 +114,5 @@ data/codes.json    Dados salvos automaticamente (criado ao usar)
 | `PORT` | Porta do servidor local | `3000` |
 | `QR_BASE_URL` | URL pública usada nos QRs no Vercel (ex.: `https://seu-projeto.vercel.app`) | Detectada automaticamente pela requisição |
 | `PUBLIC_BASE_URL` | Alternativa a `QR_BASE_URL` (compatibilidade) | — |
-| `UPSTASH_REDIS_REST_URL` | URL REST do banco Upstash | — (usa arquivo local) |
-| `UPSTASH_REDIS_REST_TOKEN` | Token REST do banco Upstash | — (usa arquivo local) |
+| `SUPABASE_URL` | URL do projeto Supabase | — (usa arquivo local) |
+| `SUPABASE_SERVICE_ROLE_KEY` | Chave service_role (somente servidor) | — (usa arquivo local) |
