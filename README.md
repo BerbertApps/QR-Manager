@@ -1,5 +1,7 @@
 # QR Manager — QR Code dinâmico
 
+<!-- forcar-novo-deploy-vercel-20261127 -->
+
 Aplicativo local para criar QR Codes dinâmicos: você imprime uma vez e pode trocar o destino depois, sem reimprimir. Inclui tipos prontos (link, WhatsApp, Instagram, Google Review, Wi-Fi, texto e QR virgem), painel de edição, contador de leituras e folha A4 para impressão.
 
 ## Como usar
